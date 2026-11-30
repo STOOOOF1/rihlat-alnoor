@@ -8,3 +8,5 @@ android/app/release/
 android/app/build/
 android/build/
 android/.gradle/
+
+recite-cache/

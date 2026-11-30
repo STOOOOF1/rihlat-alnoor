@@ -4,8 +4,20 @@
     {
       "name": "game",
       "runtimeExecutable": "node",
-      "runtimeArgs": ["build.mjs", "--serve"],
+      "runtimeArgs": [
+        "build.mjs",
+        "--serve"
+      ],
       "port": 5173
+    },
+    {
+      "name": "recite-test",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "tools/build-recite.mjs",
+        "--serve"
+      ],
+      "port": 5174
     }
   ]
 }

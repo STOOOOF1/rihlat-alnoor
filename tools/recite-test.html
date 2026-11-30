@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>تجربة ركن التلاوة</title>
+<style>
+body{font:18px "Segoe UI",Tahoma,sans-serif;background:#0b1b3a;color:#f3ead6;margin:0 auto;padding:16px;max-width:760px}
+button,select{font:inherit;padding:10px 16px;border-radius:10px;border:0;margin:4px;cursor:pointer}
+button:disabled,select:disabled{opacity:.4}.p{background:#e9b949}
+#text{font-size:28px;line-height:2.1;margin:14px 0}#text span{padding:0 3px;border-radius:6px}
+#text .re{color:#ffd45a}#text .on{background:#2c7a52;color:#fff}
+#lvl{height:8px;background:#3ecf7a;width:0;border-radius:8px}
+#log{direction:ltr;text-align:left;font:12px monospace;white-space:pre-wrap;max-height:220px;overflow:auto;background:#0006;padding:8px}
+table{width:100%;font-size:14px}td,th{padding:4px;text-align:right}small{opacity:.8}
+</style></head><body>
+<h2>تجربة ركن التلاوة</h2>
+<p><small>صفحة اختبار للوالد أو المعلم. التنبيه تقريبي ولا يشمل التشكيل والتجويد. الصوت لا يغادر الجهاز ولا يُحفظ.</small></p>
+<button class="p" id="load">تنزيل المحرك (نحو ٤٠ م.ب) والبدء</button> <span id="st"></span>
+<div id="app" hidden>
+  <select id="s"><option value="1">الفاتحة</option><option value="112">الإخلاص</option><option value="113">الفلق</option><option value="114">الناس</option></select>
+  <select id="kind"><option>سيقرأ قراءة صحيحة</option><option>سيترك آية عمدًا</option><option>سيخطئ في كلمة عمدًا</option></select>
+  <select id="age"><option>٥–٧</option><option>٨–١٠</option><option>١١+</option><option>كبير</option></select><br>
+  <button class="p" id="go">🎙️ ابدأ التلاوة</button><button id="stop" disabled>⏹ انتهيت</button>
+  <button id="reset">سورة من جديد</button><button id="par" hidden>سمّع لوالدك أو معلمك ✔</button>
+  <div id="lvl"></div><div id="text"></div><b id="msg"></b>
+  <h3>السجل</h3>
+  <table><thead><tr><th>السورة</th><th>النوع</th><th>العمر</th><th>المحاولة</th><th>النتيجة</th><th>للإعادة</th><th>أقصى تأخر (ث)</th></tr></thead><tbody id="rows"></tbody></table>
+  <button id="copy">نسخ السجل</button>
+  <details><summary>الأحداث</summary><div id="log"></div></details>
+</div>
+<p><small>التعرّف: Tilawa (tilawa.dev)، النموذج CC BY 4.0 — نص القرآن: مشروع تنزيل tanzil.net</small></p>
+<script type="module">
+const $ = (i) => document.getElementById(i), ar = (n) => Number(n).toLocaleString('ar-EG');
+let R, E, ch, take, mic, ses, tries = 0, lag = 0, busy = false;
+const rows = [], say = (t) => { $('msg').textContent = t; };
+const lock = (b) => { for (const i of ['s', 'kind', 'age', 'reset']) $(i).disabled = b; };
+
+$('load').onclick = async () => {
+  $('load').disabled = true;
+  try {
+    E = await import('./engine.js');
+    const t = performance.now();
+    R = await E.createReciter('./', { onProgress: (p) => { $('st').textContent = p < 1 ? `تنزيل ${ar(Math.round(p * 100))}٪` : 'تهيئة…'; } });
+    Object.assign(window, { R, E });
+    $('st').textContent = `جاهز (${((performance.now() - t) / 1000).toFixed(1)} ث)`;
+    $('app').hidden = false; reset();
+  } catch (e) { $('st').textContent = 'تعذّر التحميل: ' + e.message; $('load').disabled = false; }
+};
+function reset() {
+  ch = new E.Challenge(+$('s').value, R.counts(+$('s').value));
+  tries = 0; draw(); say(''); $('par').hidden = true; $('go').disabled = false;
+}
+function draw() {
+  const T = $('text'); T.textContent = '';
+  R.words(ch.surah).forEach((ws, i) => {
+    ws.forEach((w, j) => {
+      const s = document.createElement('span');
+      s.textContent = w; s.id = `w${i + 1}_${j + 1}`;
+      if (ch.todo?.includes(i + 1)) s.className = 're';
+      T.append(s, ' ');
+    });
+    T.append(`﴿${ar(i + 1)}﴾ `);
+  });
+}
+function onEvent(e) {
+  if (e.type === 'capabilities') return;
+  const o = e.type === 'position' ? { t: e.timeMs | 0, s: e.state, w: e.observed[0]?.word } : { t: e.timeMs | 0, c: e.errorClass, s: e.state, l: e.location };
+  $('log').textContent += JSON.stringify(o) + '\n';
+  const w = e.type === 'position' && e.state === 'locked' && e.observed[0]?.word;
+  if (w && w.surah === ch.surah) $(`w${w.ayah}_${w.word}`)?.classList.add('on');
+}
+$('s').onchange = reset; $('reset').onclick = reset;
+$('go').onclick = async () => {
+  if (busy || mic) return;
+  busy = true; $('go').disabled = true; lock(true);
+  try {
+    const prepared = E.prepareMicrophone();
+    draw(); take = ch.next(); lag = 0;
+    const s = (ses = R.session(take, onEvent));
+    // lag = wall clock since the first sample, minus the audio already delivered to the model
+    const n = setInterval(() => { if (s.startedAt) lag = Math.max(lag, (Date.now() - Date.parse(s.startedAt) - s.now()) / 1000); }, 250);
+    s.onEnded(() => clearInterval(n));
+    mic = await R.listen(s, { prepared, onLevel: (d) => { $('lvl').style.width = Math.max(0, Math.min(100, (d + 60) * 2)) + '%'; } });
+    $('stop').disabled = false;
+    say(ch.todo && take.from < take.to ? `أعد الآيتين ${ar(take.from)} و${ar(take.to)} معًا ثم اضغط «انتهيت»` : take.from === take.to ? `أعد الآية ${ar(take.from)} وحدها ثم اضغط «انتهيت»` : 'اقرأ السورة كاملة ثم اضغط «انتهيت»');
+    if (document.hidden) finish();
+  } catch (e) {
+    ses?.dispose(); say('تعذّر الميكروفون: ' + (e.reason || e.message));
+    $('par').hidden = false; $('go').disabled = false; lock(false);
+  }
+  busy = false;
+};
+async function finish() {
+  if (!mic) return;
+  const m = mic, l = lag; mic = null; $('stop').disabled = true; say('…');
+  try { await m.stop(); } catch (e) { say('خطأ: ' + e.message); $('par').hidden = false; $('go').disabled = false; lock(false); return; }
+  const v = take.verdict(), r = ch.apply(v);
+  tries++; $('lvl').style.width = 0;
+  const row = [$('s').selectedOptions[0].text, $('kind').value, $('age').value, tries, { passed: 'اجتاز', retry: 'إعادة', silence: 'لم يُسمع' }[r], v.heard ? ch.todo.join('،') : '', l.toFixed(1)];
+  rows.push(row);
+  const tr = $('rows').insertRow(); row.forEach((c) => { tr.insertCell().textContent = c; });
+  say(r === 'passed' ? 'ما شاء الله! اجتزت السورة 🌟' : r === 'silence' ? 'لم أسمعك جيدًا، اقترب وحاول ثانية' : 'أحسنت، لنُعِد الآية ' + ar(ch.todo[0]));
+  if (r !== 'passed') { draw(); $('go').disabled = false; }
+  $('par').hidden = r === 'passed' || !ch.parentOffered;
+  lock(false);
+}
+$('stop').onclick = finish;
+document.addEventListener('visibilitychange', () => { if (document.hidden) finish(); });
+$('par').onclick = () => { ch.confirmByParent(); say('بارك الله فيك! اجتزت السورة بتسميع والدك أو معلمك'); $('par').hidden = true; $('go').disabled = true; };
+$('copy').onclick = () => navigator.clipboard.writeText(rows.map((r) => r.join('\t')).join('\n')).then(() => { $('st').textContent = 'نُسخ السجل'; });
+</script></body></html>
